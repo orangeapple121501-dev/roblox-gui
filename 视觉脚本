@@ -1,0 +1,511 @@
+--!nocheck
+-- =============================================================================
+-- ULTRA CHARACTER CONTROLLER & ENGINE MATRIX (DELTA INJECTOR COMPATIBLE)
+-- =============================================================================
+-- [环境隔离与热重载安全释放]
+local env = getgenv and getgenv() or _G
+if env.HyperPhysicsEngine then
+    env.HyperPhysicsEngine:Destroy()
+    warn("[Engine] Previous instance wiped out safely.")
+end
+
+local EngineContainer = {}
+env.HyperPhysicsEngine = EngineContainer
+
+-- [底真实时服务本地化分配 - Luau 微优化]
+local RS = game:GetService("RunService")
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- 缓存全局构造函数以加速高频帧访问
+local Vector3_new, Vector3_zero = Vector3.new, Vector3.zero
+local CFrame_new, CFrame_angles = CFrame.new, CFrame.Angles
+local math_sin, math_clamp, math_sqrt, math_random = math.sin, math.clamp, math.sqrt, math.random
+local table_insert, table_remove = table.insert, table.remove
+
+-- =============================================================================
+-- MODULE 1: 高频垃圾回收对象缓冲池 (GarbageCollectionPool)
+-- =============================================================================
+local GCPool = { _pool = {}, _watermark = 0 }
+
+function GCPool:Fetch(className: string): Instance
+    if not self._pool[className] then self._pool[className] = {} end
+    local list = self._pool[className]
+    
+    if #list > 0 then
+        local obj = table_remove(list)
+        if obj and obj.Parent then return obj end
+    end
+    
+    self._watermark += 1
+    local obj = Instance.new(className)
+    
+    -- [VFX 机理]: 瞬时高分配触发色差/亮度时空微裂缝
+    if self._watermark % 150 == 0 then
+        task.spawn(function()
+            local cc = Instance.new("ColorCorrectionEffect", Camera)
+            cc.TintColor = Color3.fromRGB(255, 100, 255)
+            cc.Brightness = 0.2
+            RS.RenderStepped:Wait()
+            cc:Destroy()
+        end)
+    end
+    return obj
+end
+
+function GCPool:Release(className: string, obj: Instance)
+    if not self._pool[className] then self._pool[className] = {} end
+    obj.Parent = nil
+    table_insert(self._pool[className], obj)
+end
+
+-- =============================================================================
+-- MODULE 2: 三维仿射变换矩阵射线检测系统 (MatrixRaycastEngine)
+-- =============================================================================
+local MatrixRaycast = {}
+
+function MatrixRaycast:Fire(origin: Vector3, direction: Vector3, ignoreList: table)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = ignoreList
+    
+    local result = workspace:Raycast(origin, direction, params)
+    if result then
+        -- [VFX 机理]: 触发全息扫描激光线与散射反弹 Neon 碎片
+        self:DrawHologram(origin, result.Position, result.Normal)
+        return result.Position, result.Normal, result.Instance
+    end
+    return origin + direction, Vector3_new(0, 1, 0), nil
+end
+
+function MatrixRaycast:DrawHologram(startPos: Vector3, endPos: Vector3, normal: Vector3)
+    task.spawn(function()
+        local dist = (endPos - startPos).Magnitude
+        local laser = GCPool:Fetch("Part")
+        laser.Anchored = true
+        laser.CanCollide = false
+        laser.Material = Enum.Material.Neon
+        laser.Color = Color3.fromRGB(0, 255, 255)
+        laser.Size = Vector3_new(0.08, 0.08, dist)
+        laser.CFrame = CFrame_new(startPos, endPos) * CFrame_new(0, 0, -dist/2)
+        laser.Parent = workspace
+        
+        -- 溅射火花粒子
+        local p = GCPool:Fetch("Part")
+        p.Size = Vector3_new(0.3, 0.3, 0.3)
+        p.Color = Color3.fromRGB(255, 200, 50)
+        p.Material = Enum.Material.Neon
+        p.Anchored = true
+        p.CanCollide = false
+        p.CFrame = CFrame_new(endPos, endPos + normal)
+        p.Parent = workspace
+        
+        task.wait(0.04)
+        GCPool:Release("Part", laser)
+        GCPool:Release("Part", p)
+    end)
+end
+
+-- =============================================================================
+-- MODULE 3: 多层二阶隐式欧拉弹簧物理矩阵 (DynamicSpringMatrix)
+-- =============================================================================
+local Spring = {}
+Spring.__index = Spring
+
+function Spring.new(mass: number, stiffness: number, damping: number)
+    return setmetatable({
+        p = Vector3_zero, v = Vector3_zero, t = Vector3_zero,
+        m = mass, k = stiffness, c = damping
+    }, Spring)
+end
+
+function Spring:Update(dt: number)
+    -- 隐式数值积分防止高频爆炸
+    local displacement = self.t - self.p
+    local springForce = displacement * self.k
+    local dampForce = self.v * self.c
+    local acceleration = (springForce - dampForce) / self.m
+    
+    self.v += acceleration * dt
+    self.p += self.v * dt
+    
+    -- [物理形变推导]: 计算 Y 轴形变压缩量实现高精度 Squash & Stretch 仿射变换
+    local squash = math_clamp(1 - (self.v.Y * 0.03), 0.4, 1.8)
+    local stretch = 1 / math_sqrt(squash)
+    return CFrame_new(self.p), CFrame.Scale(stretch, squash, stretch)
+end
+
+-- =============================================================================
+-- MODULE 4: 有限状态机系统 (CustomFiniteStateMachine)
+-- =============================================================================
+local FSM = { currentState = nil, states = {} }
+
+function FSM:TransitionTo(stateName: string, charData: table)
+    if self.currentState and self.states[self.currentState] then
+        self.states[self.currentState]:Leave(charData)
+    end
+    
+    -- 强力切换相机的瞬时速度偏斜，赋予状态转换极强的动量反馈 (Juice)
+    charData.CameraSpring.v += Vector3_new(math_random(-5, 5), math_random(10, 20), 0)
+    
+    self.currentState = stateName
+    self.states[stateName]:Enter(charData)
+end
+
+-- =============================================================================
+-- CORE DATA INITIALIZATION & CONTROL PIPELINES
+-- =============================================================================
+local CharData = {
+    Position = Vector3_zero,
+    Velocity = Vector3_zero,
+    MoveDir = Vector3_zero,
+    IsGrounded = false,
+    
+    -- 物理实体组件
+    ProxyPart = nil,
+    IgnoreList = {},
+    
+    -- 弹簧阵列
+    RootSpring = Spring.new(1, 180, 14),   -- 重心追踪
+    CameraSpring = Spring.new(1, 120, 12), -- 相机震荡晃动
+    
+    -- 特效控制参数
+    TargetFOV = 70,
+    WalkCycle = 0,
+    LastStepPhase = 0,
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 1: IDLE - 呼吸折射力场]
+-- -----------------------------------------------------------------------------
+FSM.states.Idle = {
+    Enter = function(c) c.Velocity = Vector3_zero end,
+    Update = function(c, dt)
+        -- 基于正弦波动生成呼吸频率 (Breathing Vibration)
+        local breath = math_sin(time() * 2.5) * 0.15
+        c.RootSpring.t = c.Position + Vector3_new(0, breath, 0)
+        
+        -- [VFX]: 几率生成环境吸收电光火花
+        if math_random() > 0.85 then
+            local p = GCPool:Fetch("Part")
+            p.Size = Vector3_new(0.1, 0.1, 0.1)
+            p.Color = Color3.fromRGB(138, 43, 226)
+            p.Material = Enum.Material.Neon
+            p.Position = c.Position + Vector3_new(math_random(-3,3), math_random(-1,3), math_random(-3,3))
+            p.Anchored = true
+            p.Parent = workspace
+            TweenService:Create(p, TweenInfo.new(0.3), {Position = c.Position + Vector3_new(0, 1, 0), Size = Vector3_zero}):Play()
+            task.delay(0.3, function() GCPool:Release("Part", p) end)
+        end
+    end,
+    Leave = function(c) end
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 2: WALK - 步幅震波与空气流线]
+-- -----------------------------------------------------------------------------
+FSM.states.Walk = {
+    Enter = function(c) end,
+    Update = function(c, dt)
+        c.Velocity = c.MoveDir * 14
+        c.Position += c.Velocity * dt
+        c.RootSpring.t = c.Position
+        
+        -- 左右脚踏地周期相位锁
+        c.WalkCycle += dt * 10
+        local bob = math_sin(c.WalkCycle)
+        c.CameraSpring.t = Vector3_new(bob * 0.4, math.abs(bob) * 0.25, 0)
+        
+        -- 脚掌触地瞬间的物理探测与爆裂烟雾
+        if math_sin(c.WalkCycle) < -0.9 and (time() - c.LastStepPhase > 0.3) then
+            c.LastStepPhase = time()
+            local floorPos, _, _ = MatrixRaycast:Fire(c.Position, Vector3_new(0, -4, 0), c.IgnoreList)
+            
+            -- [VFX Dust Puffs]
+            local puff = GCPool:Fetch("Part")
+            puff.Size = Vector3_new(0.8, 0.2, 0.8)
+            puff.Color = Color3.fromRGB(220, 220, 220)
+            puff.Material = Enum.Material.SmoothPlastic
+            puff.Transparency = 0.5
+            puff.Anchored = true
+            puff.CFrame = CFrame_new(floorPos)
+            puff.Parent = workspace
+            TweenService:Create(puff, TweenInfo.new(0.2), {Transparency = 1, Size = Vector3_new(2, 0.05, 2)}):Play()
+            task.delay(0.2, function() GCPool:Release("Part", puff) end)
+        end
+    end,
+    Leave = function(c) c.CameraSpring.t = Vector3_zero end
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 3: RUN - 超极限残影矩阵与速度畸变]
+-- -----------------------------------------------------------------------------
+FSM.states.Run = {
+    Enter = function(c) c.TargetFOV = 95 end,
+    Update = function(c, dt)
+        c.Velocity = c.MoveDir * 28
+        c.Position += c.Velocity * dt
+        c.RootSpring.t = c.Position
+        
+        -- 相机施加高频微弱抖动模拟音爆
+        c.CameraSpring.v += Vector3_new(math_random(-1,1), math_random(-1,1), 0)
+        
+        -- [VFX 机理]: 空间仿射矩阵残影复制变换 (Mesh Mirage Effect)
+        if RS:IsClient() and math_random() > 0.5 then
+            local shadow = GCPool:Fetch("Part")
+            shadow.Size = c.ProxyPart.Size
+            shadow.Color = Color3.fromRGB(0, 180, 255)
+            shadow.Material = Enum.Material.Neon
+            shadow.Transparency = 0.4
+            shadow.Anchored = true
+            shadow.CanCollide = false
+            shadow.CFrame = c.ProxyPart.CFrame
+            shadow.Parent = workspace
+            
+            TweenService:Create(shadow, TweenInfo.new(0.3), {Transparency = 1, Size = shadow.Size * 0.8}):Play()
+            task.delay(0.3, function() GCPool:Release("Part", shadow) end)
+        end
+    end,
+    Leave = function(c) c.TargetFOV = 70 end
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 4: JUMP - 瞬间冲击波环与 Neon 光束拖尾]
+-- -----------------------------------------------------------------------------
+FSM.states.Jump = {
+    Enter = function(c)
+        -- 赋予弹簧剧烈的负向 Y 轴压缩突变力，激活起跳极致拉伸形变
+        c.RootSpring.v += Vector3_new(0, 65, 0)
+        c.Velocity = Vector3_new(c.Velocity.X, 55, c.Velocity.Z)
+        c.IsGrounded = false
+        
+        -- [VFX]: 瞬间以 5 码半径扩散炸开的环形音爆激波圈
+        local ring = GCPool:Fetch("Part")
+        ring.Size = Vector3_new(1, 0.1, 1)
+        ring.Color = Color3.fromRGB(255, 255, 255)
+        ring.Material = Enum.Material.Neon
+        ring.Transparency = 0.2
+        ring.Anchored = true
+        ring.CFrame = CFrame_new(c.Position)
+        ring.Parent = workspace
+        
+        TweenService:Create(ring, TweenInfo.new(0.4), {Size = Vector3_new(12, 0.01, 12), Transparency = 1}):Play()
+        task.delay(0.4, function() GCPool:Release("Part", ring) end)
+    end,
+    Update = function(c, dt)
+        c.Position += c.Velocity * dt
+        c.Velocity += Vector3_new(0, -98.1 * dt, 0) -- 应用强重力常量
+        c.RootSpring.t = c.Position
+        
+        if c.Velocity.Y < 0 then FSM:TransitionTo("Fall", c) end
+    end,
+    Leave = function(c) end
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 5: FALL - 等离子风切裂风罩]
+-- -----------------------------------------------------------------------------
+FSM.states.Fall = {
+    Enter = function(c) end,
+    Update = function(c, dt)
+        c.Velocity += Vector3_new(0, -120 * dt, 0) -- 强化下落重力加速度
+        c.Position += (c.Velocity + c.MoveDir * 12) * dt
+        c.RootSpring.t = c.Position
+        
+        -- [VFX 终末速度阻力气流罩]
+        if c.Velocity.Y < -80 then
+            c.CameraSpring.v += Vector3_new(math_random(-3,3), math_random(-3,3), 0) -- 高频晃屏
+            
+            local airShield = GCPool:Fetch("Part")
+            airShield.Size = Vector3_new(3, 0.5, 3)
+            airShield.Color = Color3.fromRGB(255, 69, 0)
+            airShield.Material = Enum.Material.Neon
+            airShield.Transparency = 0.6
+            airShield.Anchored = true
+            airShield.CFrame = CFrame_new(c.Position - Vector3_new(0, 2, 0)) * CFrame_angles(math_random(), math_random(), math_random())
+            airShield.Parent = workspace
+            
+            task.delay(0.02, function() GCPool:Release("Part", airShield) end)
+        end
+        
+        -- 底面碰撞预测落地
+        local floorPos, _, hitInst = MatrixRaycast:Fire(c.Position, Vector3_new(0, -3.2, 0), c.IgnoreList)
+        if hitInst then
+            c.Position = floorPos + Vector3_new(0, 3, 0)
+            c.IsGrounded = true
+            
+            -- 强力落地视觉顿挫砸地特效
+            c.RootSpring.v += Vector3_new(0, -75, 0) 
+            FSM:TransitionTo("Idle", c)
+        end
+    end,
+    Leave = function(c) end
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 6: SWIM - 流体密集群聚水泡与水流涟漪]
+-- -----------------------------------------------------------------------------
+FSM.states.Swim = {
+    Enter = function(c) c.TargetFOV = 80 end,
+    Update = function(c, dt)
+        -- 流体阻力与阻尼演算
+        c.Velocity = c.MoveDir * 10 + Vector3_new(0, math_sin(time() * 3) * 2, 0)
+        c.Position += c.Velocity * dt
+        c.RootSpring.t = c.Position
+        
+        -- [VFX: 动态密集划水水花与气泡]
+        if math_random() > 0.6 then
+            local bubble = GCPool:Fetch("Part")
+            bubble.Size = Vector3_new(0.2, 0.2, 0.2)
+            bubble.Color = Color3.fromRGB(240, 248, 255)
+            bubble.Material = Enum.Material.Glass
+            bubble.Position = c.Position + Vector3_new(math_random(-1,1), -1, math_random(-1,1))
+            bubble.Anchored = true
+            bubble.Parent = workspace
+            TweenService:Create(bubble, TweenInfo.new(0.4), {Position = bubble.Position + Vector3_new(0, 4, 0), Transparency = 1}):Play()
+            task.delay(0.4, function() GCPool:Release("Part", bubble) end)
+        end
+    end,
+    Leave = function(c) c.TargetFOV = 70 end
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 7: CLIMB - 攀爬四肢受力点碎屑喷射]
+-- -----------------------------------------------------------------------------
+FSM.states.Climb = {
+    Enter = function(c) c.Velocity = Vector3_zero end,
+    Update = function(c, dt)
+        -- 朝面朝方向发发射射线检测墙体
+        local lookDir = Camera.CFrame.LookVector
+        local wallPos, wallNormal, hitInst = MatrixRaycast:Fire(c.Position, lookDir * 3, c.IgnoreList)
+        
+        if hitInst then
+            -- 锁定在墙面仿射面上进行二维 Y-X 移动
+            local upAction = UIS:IsKeyDown(Enum.KeyCode.W) and 1 or (UIS:IsKeyDown(Enum.KeyCode.S) and -1 or 0)
+            c.Velocity = Vector3_new(0, upAction * 8, 0)
+            c.Position += c.Velocity * dt
+            c.RootSpring.t = wallPos - (lookDir * 1.5)
+            
+            -- [VFX]: 抓墙处的材质高能全息断裂网格波纹
+            if math_random() > 0.7 and upAction ~= 0 then
+                local chip = GCPool:Fetch("Part")
+                chip.Size = Vector3_new(0.2, 0.2, 0.2)
+                chip.Color = hitInst.Color
+                chip.Position = wallPos
+                chip.Velocity = wallNormal * 15 + Vector3_new(0, 5, 0) -- 赋予抛物线初速度
+                chip.Parent = workspace
+                task.delay(0.3, function() GCPool:Release("Part", chip) end)
+            end
+        else
+            FSM:TransitionTo("Fall", c)
+        end
+    end,
+    Leave = function(c) end
+}
+
+-- -----------------------------------------------------------------------------
+-- [状态 8: CROUCH - 极限扁平化与贴地潜行暗影黑雾]
+-- -----------------------------------------------------------------------------
+FSM.states.Crouch = {
+    Enter = function(c)
+        c.RootSpring.k = 260 -- 瞬间暴力拉高刚度，让形变量急速爆发
+    end,
+    Update = function(c, dt)
+        c.Velocity = c.MoveDir * 7
+        c.Position += c.Velocity * dt
+        c.RootSpring.t = c.Position - Vector3_new(0, 1.2, 0) -- 物理质心降低
+        
+        -- [VFX]: 贴地蔓延的绝对影域雾气 (Shadow Mist)
+        if math_random() > 0.6 then
+            local mist = GCPool:Fetch("Part")
+            mist.Size = Vector3_new(1.5, 0.05, 1.5)
+            mist.Color = Color3.fromRGB(15, 15, 20)
+            mist.Material = Enum.Material.SmoothPlastic
+            mist.Transparency = 0.4
+            mist.Anchored = true
+            mist.CanCollide = false
+            mist.CFrame = CFrame_new(c.Position - Vector3_new(0, 2, 0))
+            mist.Parent = workspace
+            
+            TweenService:Create(mist, TweenInfo.new(0.5), {Size = Vector3_new(3, 0.01, 3), Transparency = 1}):Play()
+            task.delay(0.5, function() GCPool:Release("Part", mist) end)
+        end
+    end,
+    Leave = function(c) c.RootSpring.k = 180 end
+}
+
+-- =============================================================================
+-- ENGINE SYSTEM BOOTSTRAP & TICK RENDER-LOOP
+-- =============================================================================
+local function InitEngine()
+    -- 创建底层的代理控制网格（完全隔离并替代原角色的物理形态）
+    if LocalPlayer.Character then LocalPlayer.Character:Destroy() end -- 物理斩断
+    
+    local proxy = Instance.new("Part")
+    proxy.Size = Vector3_new(2, 4, 2)
+    proxy.Color = Color3.fromRGB(0, 255, 128)
+    proxy.Material = Enum.Material.Neon
+    proxy.Transparency = 0.2
+    proxy.CanCollide = false
+    proxy.Anchored = true
+    proxy.Name = "HyperProxy_Root"
+    proxy.Parent = workspace
+    
+    CharData.ProxyPart = proxy
+    CharData.Position = Vector3_new(0, 15, 0)
+    CharData.IgnoreList = {proxy, Camera}
+    
+    FSM:TransitionTo("Idle", CharData)
+end
+
+InitEngine()
+
+-- [高频核心输入轮询计算映射]
+local function CaptureInputDirection()
+    local camCF = Camera.CFrame
+    local look = camCF.LookVector
+    local right = camCF.RightVector
+    look = Vector3_new(look.X, 0, look.Z).Unit
+    right = Vector3_new(right.X, 0, right.Z).Unit
+    
+    local move = Vector3_zero
+    if UIS:IsKeyDown(Enum.KeyCode.W) then move += look end
+    if UIS:IsKeyDown(Enum.KeyCode.S) then move -= look end
+    if UIS:IsKeyDown(Enum.KeyCode.A) then move -= right end
+    if UIS:IsKeyDown(Enum.KeyCode.D) then move += right end
+    
+    return move.Magnitude > 0 and move.Unit or Vector3_zero
+end
+
+-- =============================================================================
+-- ULTRA HIGH-FREQUENCY RENDERSTEPPED LOOP (DOCKING WITH DELTA INJECTOR)
+-- =============================================================================
+local MasterLoopConnection
+MasterLoopConnection = RS.RenderStepped:Connect(function(dt)
+    -- 强行锁防过大或过小的帧率崩溃波动值
+    dt = math_clamp(dt, 0.002, 0.033)
+    
+    -- 1. 地面状态高频常态空间投影检测
+    local _, _, groundCheck = MatrixRaycast:Fire(CharData.Position, Vector3_new(0, -3.1, 0), CharData.IgnoreList)
+    CharData.IsGrounded = groundCheck ~= nil
+    
+    -- 2. 解析多层玩家控制的输入意图矩阵
+    CharData.MoveDir = CaptureInputDirection()
+    
+    -- 3. 动态矩阵状态重构与拦截状态转换
+    if CharData.IsGrounded then
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then
+            FSM:TransitionTo("Jump", CharData)
+        elseif UIS:IsKeyDown(Enum.KeyCode.LeftShift) and CharData.MoveDir.Magnitude > 0 then
+            if FSM.currentState ~= "Run" then FSM:TransitionTo("Run", CharData) end
+        elseif UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+            if FSM.currentState ~= "Crouch" then FSM:TransitionTo("Crouch", CharData) end
+        elseif UIS:IsKeyDown(Enum.KeyCode.E) then -- 动态切入入攀爬判定
+            if FSM.currentState ~= "Climb" then FSM:TransitionTo("Climb", CharData) end
+        elseif UIS:IsKeyDown(Enum.KeyCode.Q) then -- 动态模拟游泳流体
+            if FSM.currentState ~= "Swim" then FSM:TransitionTo("Swim", CharData) end
+        elseif CharData.MoveDir.Magnitude > 0 then
+ 
