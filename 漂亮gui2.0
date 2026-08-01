@@ -1,0 +1,753 @@
+-- ======================================================================================
+--  PROJECT: OMNI-MATRIX UI FRAMEWORK (V11.1 ULTIMATE ENTERPRISE EDITION - BUGFIXED)
+--  DESCRIPTION: 工业级全功能企业级组件矩阵 - 已修复 Tween、Blur残留及事件泄漏 Bug
+--  AUTHOR: SYSTEM ARCHITECTURE DIVISION
+-- ======================================================================================
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local Library = {}
+Library.__index = Library
+
+-- ======================================================================================
+--  1. 主题配色引擎 (Theme Color Tokens & Definitions)
+-- ======================================================================================
+Library.Themes = {
+	Linear = {
+		SurfaceBase = Color3.fromRGB(8, 10, 10),
+		SurfaceRaised = Color3.fromRGB(15, 16, 17),
+		SurfaceOverlay = Color3.fromRGB(24, 25, 28),
+		BorderDefault = Color3.fromRGB(38, 40, 44),
+		Accent = Color3.fromRGB(94, 106, 210),
+		AccentGlow = Color3.fromRGB(70, 82, 180),
+		TextPrimary = Color3.fromRGB(247, 248, 248),
+		TextSecondary = Color3.fromRGB(138, 143, 152),
+		Success = Color3.fromRGB(46, 204, 113),
+		Warning = Color3.fromRGB(241, 196, 15),
+		Error = Color3.fromRGB(231, 76, 60)
+	},
+	GitHub = {
+		SurfaceBase = Color3.fromRGB(13, 17, 23),
+		SurfaceRaised = Color3.fromRGB(22, 27, 34),
+		SurfaceOverlay = Color3.fromRGB(48, 54, 61),
+		BorderDefault = Color3.fromRGB(48, 54, 61),
+		Accent = Color3.fromRGB(47, 129, 247),
+		AccentGlow = Color3.fromRGB(31, 111, 235),
+		TextPrimary = Color3.fromRGB(240, 246, 252),
+		TextSecondary = Color3.fromRGB(139, 148, 158),
+		Success = Color3.fromRGB(57, 211, 83),
+		Warning = Color3.fromRGB(227, 179, 65),
+		Error = Color3.fromRGB(248, 81, 73)
+	}
+}
+
+Library.CurrentTheme = Library.Themes.Linear
+Library.SavedStates = {}
+
+-- ======================================================================================
+--  2. 基础 UI 工具函数 (Utility Functions)
+-- ======================================================================================
+local function ApplyCorner(parent, radius)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius or 6)
+	corner.Parent = parent
+	return corner
+end
+
+local function ApplyStroke(parent, color, transparency)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = color or Library.CurrentTheme.BorderDefault
+	stroke.Thickness = 1
+	stroke.Transparency = transparency or 0.4
+	stroke.Parent = parent
+	return stroke
+end
+
+-- ======================================================================================
+--  3. 全局高级通知管理器 (Toast Notification Subsystem)
+-- ======================================================================================
+function Library:Notify(title, message, notificationType, duration)
+	duration = duration or 3
+	notificationType = notificationType or "Info"
+
+	local existingGui = PlayerGui:FindFirstChild("OmniUltimateToastGui")
+	if not existingGui then
+		existingGui = Instance.new("ScreenGui")
+		existingGui.Name = "OmniUltimateToastGui"
+		existingGui.ResetOnSpawn = false
+		existingGui.Parent = PlayerGui
+	end
+
+	local toastFrame = Instance.new("Frame")
+	toastFrame.Size = UDim2.new(0, 310, 0, 68)
+	toastFrame.Position = UDim2.new(1, 20, 1, -90)
+	toastFrame.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+	toastFrame.BorderSizePixel = 0
+	toastFrame.Parent = existingGui
+
+	ApplyCorner(toastFrame, 10)
+	
+	local accentColor = Library.CurrentTheme.Accent
+	if notificationType == "Success" then accentColor = Library.CurrentTheme.Success
+	elseif notificationType == "Warning" then accentColor = Library.CurrentTheme.Warning
+	elseif notificationType == "Error" then accentColor = Library.CurrentTheme.Error end
+
+	ApplyStroke(toastFrame, accentColor, 0.4)
+
+	local indicator = Instance.new("Frame")
+	indicator.Size = UDim2.new(0, 4, 1, -16)
+	indicator.Position = UDim2.new(0, 8, 0, 8)
+	indicator.BackgroundColor3 = accentColor
+	indicator.BorderSizePixel = 0
+	indicator.Parent = toastFrame
+	ApplyCorner(indicator, 2)
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Size = UDim2.new(1, -36, 0, 22)
+	titleLbl.Position = UDim2.new(0, 24, 0, 10)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Text = title
+	titleLbl.TextColor3 = Library.CurrentTheme.TextPrimary
+	titleLbl.Font = Enum.Font.GothamBold
+	titleLbl.TextSize = 13
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.Parent = toastFrame
+
+	local msgLbl = Instance.new("TextLabel")
+	msgLbl.Size = UDim2.new(1, -36, 0, 20)
+	msgLbl.Position = UDim2.new(0, 24, 0, 32)
+	msgLbl.BackgroundTransparency = 1
+	msgLbl.Text = message
+	msgLbl.TextColor3 = Library.CurrentTheme.TextSecondary
+	msgLbl.Font = Enum.Font.Gotham
+	msgLbl.TextSize = 11
+	msgLbl.TextXAlignment = Enum.TextXAlignment.Left
+	msgLbl.Parent = toastFrame
+
+	-- [已修复] 传入标准的 Enum 类型防止报错
+	toastFrame:TweenPosition(UDim2.new(1, -330, 1, -100), Enum.EasingDirection.Out, Enum.EasingStyle.Back, 0.4, true)
+
+	task.delay(duration, function()
+		if toastFrame and toastFrame.Parent then
+			-- [已修复] 传入标准的 Enum 类型防止报错
+			toastFrame:TweenPosition(UDim2.new(1, 20, 1, -100), Enum.EasingDirection.In, Enum.EasingStyle.Quad, 0.3, true, function()
+				toastFrame:Destroy()
+			end)
+		end
+	end)
+end
+
+-- ======================================================================================
+--  4. 核心主窗口工厂与框架构造 (Window Factory & Core Layout)
+-- ======================================================================================
+function Library:CreateWindow(config)
+	config = config or {}
+	local windowTitle = config.Title or "OMNI-MATRIX // ENTERPRISE SUITE"
+	local windowSize = config.Size or UDim2.new(0, 720, 0, 480)
+
+	local WindowObj = {}
+	WindowObj.Tabs = {}
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "OmniUltimateFrameworkGui"
+	screenGui.ResetOnSpawn = false
+	screenGui.Parent = PlayerGui
+
+	local blur = Instance.new("BlurEffect")
+	blur.Size = 10
+	blur.Parent = Lighting
+
+	-- [已修复] 监听 ScreenGui 销毁时自动清理全局 BlurEffect，防止全屏常驻模糊
+	screenGui.AncestryChanged:Connect(function()
+		if not screenGui.Parent then
+			if blur and blur.Parent then
+				blur:Destroy()
+			end
+		end
+	end)
+
+	-- 动态氛围呼吸光晕背景
+	local glowFrame = Instance.new("Frame")
+	glowFrame.Size = UDim2.new(0, windowSize.X.Offset + 50, 0, windowSize.Y.Offset + 50)
+	glowFrame.Position = UDim2.new(0.5, -(windowSize.X.Offset + 50)/2, 0.5, -(windowSize.Y.Offset + 50)/2)
+	glowFrame.BackgroundColor3 = Library.CurrentTheme.AccentGlow
+	glowFrame.BackgroundTransparency = 0.88
+	glowFrame.BorderSizePixel = 0
+	glowFrame.Parent = screenGui
+	ApplyCorner(glowFrame, 24)
+
+	task.spawn(function()
+		while glowFrame.Parent do
+			TweenService:Create(glowFrame, TweenInfo.new(4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+				BackgroundTransparency = 0.72,
+				Size = UDim2.new(0, windowSize.X.Offset + 70, 0, windowSize.Y.Offset + 70),
+				Position = UDim2.new(0.5, -(windowSize.X.Offset + 70)/2, 0.5, -(windowSize.Y.Offset + 70)/2)
+			}):Play()
+			task.wait(4)
+			TweenService:Create(glowFrame, TweenInfo.new(4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+				BackgroundTransparency = 0.88,
+				Size = UDim2.new(0, windowSize.X.Offset + 50, 0, windowSize.Y.Offset + 50),
+				Position = UDim2.new(0.5, -(windowSize.X.Offset + 50)/2, 0.5, -(windowSize.Y.Offset + 50)/2)
+			}):Play()
+			task.wait(4)
+		end
+	end)
+
+	local mainFrame = Instance.new("Frame")
+	mainFrame.Size = windowSize
+	mainFrame.Position = UDim2.new(0.5, -windowSize.X.Offset/2, 0.5, -windowSize.Y.Offset/2)
+	mainFrame.BackgroundColor3 = Library.CurrentTheme.SurfaceBase
+	mainFrame.BorderSizePixel = 0
+	mainFrame.Active = true
+	mainFrame.Draggable = true
+	mainFrame.Parent = screenGui
+
+	ApplyCorner(mainFrame, 12)
+	ApplyStroke(mainFrame, Library.CurrentTheme.BorderDefault, 0.3)
+
+	-- 顶栏系统
+	local topBar = Instance.new("Frame")
+	topBar.Size = UDim2.new(1, 0, 0, 50)
+	topBar.BackgroundTransparency = 1
+	topBar.Parent = mainFrame
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Size = UDim2.new(1, -160, 1, 0)
+	titleLabel.Position = UDim2.new(0, 20, 0, 0)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Text = windowTitle
+	titleLabel.TextColor3 = Library.CurrentTheme.TextPrimary
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.TextSize = 13
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.Parent = topBar
+
+	-- 实时性能监控组件 (Telemetry Badge)
+	local teleBadge = Instance.new("TextLabel")
+	teleBadge.Size = UDim2.new(0, 120, 0, 26)
+	teleBadge.Position = UDim2.new(1, -136, 0.5, -13)
+	teleBadge.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+	teleBadge.Text = "FPS: 60 // 18ms"
+	teleBadge.TextColor3 = Library.CurrentTheme.Accent
+	teleBadge.Font = Enum.Font.Code
+	teleBadge.TextSize = 10
+	teleBadge.Parent = topBar
+
+	ApplyCorner(teleBadge, 6)
+	ApplyStroke(teleBadge, Library.CurrentTheme.BorderDefault, 0.4)
+
+	task.spawn(function()
+		local lastTick = tick()
+		local frames = 0
+		while screenGui.Parent do
+			frames = frames + 1
+			if tick() - lastTick >= 1 then
+				local ping = math.floor(LocalPlayer:GetNetworkPing() * 1000 + 0.5)
+				teleBadge.Text = string.format("FPS: %d // %dms", frames, ping)
+				frames = 0
+				lastTick = tick()
+			end
+			RunService.RenderStepped:Wait()
+		end
+	end)
+
+	-- 侧边栏与内容导航区
+	local sidebar = Instance.new("ScrollingFrame")
+	sidebar.Size = UDim2.new(0, 180, 1, -62)
+	sidebar.Position = UDim2.new(0, 12, 0, 50)
+	sidebar.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+	sidebar.BorderSizePixel = 0
+	sidebar.ScrollBarThickness = 0
+	sidebar.Parent = mainFrame
+
+	ApplyCorner(sidebar, 8)
+
+	local sidebarLayout = Instance.new("UIListLayout")
+	sidebarLayout.Padding = UDim.new(0, 3)
+	sidebarLayout.Parent = sidebar
+
+	local sidebarPadding = Instance.new("UIPadding")
+	sidebarPadding.PaddingTop = UDim.new(0, 10)
+	sidebarPadding.PaddingLeft = UDim.new(0, 8)
+	sidebarPadding.PaddingRight = UDim.new(0, 8)
+	sidebarPadding.Parent = sidebar
+
+	local containerHolder = Instance.new("Frame")
+	containerHolder.Size = UDim2.new(1, -204, 1, -62)
+	containerHolder.Position = UDim2.new(0, 194, 0, 50)
+	containerHolder.BackgroundTransparency = 1
+	containerHolder.Parent = mainFrame
+
+	-- ==================================================================================
+	--  5. 标签页系统 (Tab Management Subsystem)
+	-- ==================================================================================
+	function WindowObj:AddTab(tabName, iconText)
+		local TabObj = {}
+
+		local tabButton = Instance.new("TextButton")
+		tabButton.Size = UDim2.new(1, 0, 0, 36)
+		tabButton.BackgroundTransparency = 1
+		tabButton.Text = "   " .. (iconText or "▪") .. "  " .. tabName
+		tabButton.TextColor3 = Library.CurrentTheme.TextSecondary
+		tabButton.Font = Enum.Font.GothamMedium
+		tabButton.TextSize = 12
+		tabButton.TextXAlignment = Enum.TextXAlignment.Left
+		tabButton.Parent = sidebar
+
+		ApplyCorner(tabButton, 6)
+
+		local tabContainer = Instance.new("ScrollingFrame")
+		tabContainer.Size = UDim2.new(1, 0, 1, 0)
+		tabContainer.BackgroundTransparency = 1
+		tabContainer.BorderSizePixel = 0
+		tabContainer.ScrollBarThickness = 2
+		tabContainer.ScrollBarImageColor3 = Library.CurrentTheme.BorderDefault
+		tabContainer.Visible = false
+		tabContainer.Parent = containerHolder
+
+		local tabLayout = Instance.new("UIListLayout")
+		tabLayout.Padding = UDim.new(0, 8)
+		tabLayout.Parent = tabContainer
+
+		tabLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+			tabContainer.CanvasSize = UDim2.new(0, 0, 0, tabLayout.AbsoluteContentSize.Y + 16)
+		end)
+
+		local function SelectTab()
+			for _, t in pairs(WindowObj.Tabs) do
+				t.Container.Visible = false
+				TweenService:Create(t.Button, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+					TextColor3 = Library.CurrentTheme.TextSecondary,
+					BackgroundTransparency = 1
+				}):Play()
+			end
+			tabContainer.Visible = true
+			TweenService:Create(tabButton, TweenInfo.new(0.2, Enum.EasingStyle.Back), {
+				TextColor3 = Library.CurrentTheme.TextPrimary,
+				BackgroundTransparency = 0,
+				BackgroundColor3 = Library.CurrentTheme.SurfaceOverlay
+			}):Play()
+		end
+
+		tabButton.MouseButton1Click:Connect(SelectTab)
+		if #WindowObj.Tabs == 0 then SelectTab() end
+		table.insert(WindowObj.Tabs, {Button = tabButton, Container = tabContainer})
+
+		-- ==============================================================================
+		--  6. 基础控件库：小节文本标题 (Section Label)
+		-- ==============================================================================
+		function TabObj:AddSection(sectionTitle)
+			local secLabel = Instance.new("TextLabel")
+			secLabel.Size = UDim2.new(1, 0, 0, 24)
+			secLabel.BackgroundTransparency = 1
+			secLabel.Text = string.upper(sectionTitle)
+			secLabel.TextColor3 = Library.CurrentTheme.TextSecondary
+			secLabel.Font = Enum.Font.GothamBold
+			secLabel.TextSize = 10
+			secLabel.TextXAlignment = Enum.TextXAlignment.Left
+			secLabel.Parent = tabContainer
+		end
+
+		-- ==============================================================================
+		--  7. 高级控件库：交互按钮 (Button Component)
+		-- ==============================================================================
+		function TabObj:AddButton(text, description, callback)
+			local btn = Instance.new("TextButton")
+			btn.Size = UDim2.new(1, 0, 0, description and 48 or 38)
+			btn.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+			btn.Text = ""
+			btn.AutoButtonColor = false
+			btn.Parent = tabContainer
+
+			ApplyCorner(btn, 8)
+			ApplyStroke(btn, Library.CurrentTheme.BorderDefault, 0.4)
+
+			local titleLbl = Instance.new("TextLabel")
+			titleLbl.Size = UDim2.new(1, -24, 0, 20)
+			titleLbl.Position = UDim2.new(0, 12, 0, description and 6 or 9)
+			titleLbl.BackgroundTransparency = 1
+			titleLbl.Text = text
+			titleLbl.TextColor3 = Library.CurrentTheme.TextPrimary
+			titleLbl.Font = Enum.Font.GothamMedium
+			titleLbl.TextSize = 12
+			titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+			titleLbl.Parent = btn
+
+			if description then
+				local descLbl = Instance.new("TextLabel")
+				descLbl.Size = UDim2.new(1, -24, 0, 16)
+				descLbl.Position = UDim2.new(0, 12, 0, 26)
+				descLbl.BackgroundTransparency = 1
+				descLbl.Text = description
+				descLbl.TextColor3 = Library.CurrentTheme.TextSecondary
+				descLbl.Font = Enum.Font.Gotham
+				descLbl.TextSize = 10
+				descLbl.TextXAlignment = Enum.TextXAlignment.Left
+				descLbl.Parent = btn
+			end
+
+			btn.MouseEnter:Connect(function()
+				TweenService:Create(btn, TweenInfo.new(0.15), {BackgroundColor3 = Library.CurrentTheme.SurfaceOverlay}):Play()
+			end)
+			btn.MouseLeave:Connect(function()
+				TweenService:Create(btn, TweenInfo.new(0.15), {BackgroundColor3 = Library.CurrentTheme.SurfaceRaised}):Play()
+			end)
+			btn.MouseButton1Click:Connect(function()
+				if callback then callback() end
+			end)
+		end
+
+		-- ==============================================================================
+		--  8. 高级控件库：开关组件 (Toggle Component)
+		-- ==============================================================================
+		function TabObj:AddToggle(text, identifier, defaultState, callback)
+			local toggled = Library.SavedStates[identifier] or defaultState or false
+			Library.SavedStates[identifier] = toggled
+
+			local toggleFrame = Instance.new("TextButton")
+			toggleFrame.Size = UDim2.new(1, 0, 0, 40)
+			toggleFrame.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+			toggleFrame.Text = ""
+			toggleFrame.AutoButtonColor = false
+			toggleFrame.Parent = tabContainer
+
+			ApplyCorner(toggleFrame, 8)
+			ApplyStroke(toggleFrame, Library.CurrentTheme.BorderDefault, 0.4)
+
+			local label = Instance.new("TextLabel")
+			label.Size = UDim2.new(1, -60, 1, 0)
+			label.Position = UDim2.new(0, 14, 0, 0)
+			label.BackgroundTransparency = 1
+			label.Text = text
+			label.TextColor3 = Library.CurrentTheme.TextPrimary
+			label.Font = Enum.Font.GothamMedium
+			label.TextSize = 12
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.Parent = toggleFrame
+
+			local switchBg = Instance.new("Frame")
+			switchBg.Size = UDim2.new(0, 36, 0, 20)
+			switchBg.Position = UDim2.new(1, -46, 0.5, -10)
+			switchBg.BackgroundColor3 = toggled and Library.CurrentTheme.Accent or Color3.fromRGB(35, 38, 44)
+			switchBg.BorderSizePixel = 0
+			switchBg.Parent = toggleFrame
+
+			ApplyCorner(switchBg, 10)
+
+			local switchCircle = Instance.new("Frame")
+			switchCircle.Size = UDim2.new(0, 16, 0, 16)
+			switchCircle.Position = toggled and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
+			switchCircle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+			switchCircle.BorderSizePixel = 0
+			switchCircle.Parent = switchBg
+
+			ApplyCorner(switchCircle, 8)
+
+			local function UpdateToggle()
+				Library.SavedStates[identifier] = toggled
+				TweenService:Create(switchBg, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+					BackgroundColor3 = toggled and Library.CurrentTheme.Accent or Color3.fromRGB(35, 38, 44)
+				}):Play()
+				TweenService:Create(switchCircle, TweenInfo.new(0.2, Enum.EasingStyle.Back), {
+					Position = toggled and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
+				}):Play()
+				if callback then callback(toggled) end
+			end
+
+			toggleFrame.MouseButton1Click:Connect(function()
+				toggled = not toggled
+				UpdateToggle()
+			end)
+		end
+
+		-- ==============================================================================
+		--  9. 高级控件库：数值滑动条 (Slider Component)
+		-- ==============================================================================
+		function TabObj:AddSlider(text, min, max, default, callback)
+			local value = default or min
+
+			local sliderFrame = Instance.new("Frame")
+			sliderFrame.Size = UDim2.new(1, 0, 0, 56)
+			sliderFrame.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+			sliderFrame.BorderSizePixel = 0
+			sliderFrame.Parent = tabContainer
+
+			ApplyCorner(sliderFrame, 8)
+			ApplyStroke(sliderFrame, Library.CurrentTheme.BorderDefault, 0.4)
+
+			local label = Instance.new("TextLabel")
+			label.Size = UDim2.new(1, -70, 0, 24)
+			label.Position = UDim2.new(0, 14, 0, 8)
+			label.BackgroundTransparency = 1
+			label.Text = text
+			label.TextColor3 = Library.CurrentTheme.TextPrimary
+			label.Font = Enum.Font.GothamMedium
+			label.TextSize = 12
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.Parent = sliderFrame
+
+			local valLabel = Instance.new("TextLabel")
+			valLabel.Size = UDim2.new(0, 50, 0, 24)
+			valLabel.Position = UDim2.new(1, -64, 0, 8)
+			valLabel.BackgroundTransparency = 1
+			valLabel.Text = tostring(value)
+			valLabel.TextColor3 = Library.CurrentTheme.Accent
+			valLabel.Font = Enum.Font.GothamBold
+			valLabel.TextSize = 12
+			valLabel.TextXAlignment = Enum.TextXAlignment.Right
+			valLabel.Parent = sliderFrame
+
+			local sliderBar = Instance.new("Frame")
+			sliderBar.Size = UDim2.new(1, -28, 0, 6)
+			sliderBar.Position = UDim2.new(0, 14, 0, 38)
+			sliderBar.BackgroundColor3 = Color3.fromRGB(30, 34, 42)
+			sliderBar.BorderSizePixel = 0
+			sliderBar.Parent = sliderFrame
+
+			ApplyCorner(sliderBar, 3)
+
+			local sliderFill = Instance.new("Frame")
+			sliderFill.Size = UDim2.new((value - min) / (max - min), 0, 1, 0)
+			sliderFill.BackgroundColor3 = Library.CurrentTheme.Accent
+			sliderFill.BorderSizePixel = 0
+			sliderFill.Parent = sliderBar
+
+			ApplyCorner(sliderFill, 3)
+
+			local dragging = false
+			local connection
+
+			local function UpdateSlider(input)
+				local sizeX = sliderBar.AbsoluteSize.X
+				if sizeX <= 0 then return end
+				local pos = math.clamp((input.Position.X - sliderBar.AbsolutePosition.X) / sizeX, 0, 1)
+				sliderFill.Size = UDim2.new(pos, 0, 1, 0)
+				value = math.floor(min + ((max - min) * pos) + 0.5)
+				valLabel.Text = tostring(value)
+				if callback then callback(value) end
+			end
+
+			sliderBar.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.Mo
+					dragging = true
+					UpdateSlider(input)
+					if connection then connection:Disconnect() end
+					connection = UserInputService.InputChanged:Connect(function(moveInput)
+						if dragging and (moveInput.UserInputType == Enum.UserInputType.MouseMovement or moveInput.UserInputType == Enum.UserInputType.Touch) then
+							UpdateSlider(moveInput)
+						end
+					end)
+				end
+			end)
+
+			UserInputService.InputEnded:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+					dragging = false
+					if connection then
+						connection:Disconnect()
+						connection = nil
+					end
+				end
+			end)
+		end
+
+		-- ==============================================================================
+		--  10. 高级控件库：下拉菜单组件 (Dropdown Component)
+		-- ==============================================================================
+		function TabObj:AddDropdown(text, options, defaultOption, callback)
+			local selected = defaultOption or options[1] or "Select..."
+			local isOpen = false
+
+			local dropFrame = Instance.new("Frame")
+			dropFrame.Size = UDim2.new(1, 0, 0, 44)
+			dropFrame.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+			dropFrame.BorderSizePixel = 0
+			dropFrame.ClipsDescendants = true
+			dropFrame.Parent = tabContainer
+
+			ApplyCorner(dropFrame, 8)
+			ApplyStroke(dropFrame, Library.CurrentTheme.BorderDefault, 0.4)
+
+			local headerBtn = Instance.new("TextButton")
+			headerBtn.Size = UDim2.new(1, 0, 0, 44)
+			headerBtn.BackgroundTransparency = 1
+			headerBtn.Text = ""
+			headerBtn.Parent = dropFrame
+
+			local label = Instance.new("TextLabel")
+			label.Size = UDim2.new(1, -40, 0, 44)
+			label.Position = UDim2.new(0, 14, 0, 0)
+			label.BackgroundTransparency = 1
+			label.Text = text .. ": " .. tostring(selected)
+			label.TextColor3 = Library.CurrentTheme.TextPrimary
+			label.Font = Enum.Font.GothamMedium
+			label.TextSize = 12
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.Parent = headerBtn
+
+			local arrow = Instance.new("TextLabel")
+			arrow.Size = UDim2.new(0, 20, 0, 44)
+			arrow.Position = UDim2.new(1, -30, 0, 0)
+			arrow.BackgroundTransparency = 1
+			arrow.Text = "▼"
+			arrow.TextColor3 = Library.CurrentTheme.TextSecondary
+			arrow.Font = Enum.Font.Gotham
+			arrow.TextSize = 10
+			arrow.Parent = headerBtn
+
+			local listHolder = Instance.new("ScrollingFrame")
+			listHolder.Size = UDim2.new(1, -16, 0, #options * 32)
+			listHolder.Position = UDim2.new(0, 8, 0, 44)
+			listHolder.BackgroundTransparency = 1
+			listHolder.BorderSizePixel = 0
+			listHolder.ScrollBarThickness = 0
+			listHolder.Parent = dropFrame
+
+			local listLayout = Instance.new("UIListLayout")
+			listLayout.Padding = UDim.new(0, 4)
+			listLayout.Parent = listHolder
+
+			for _, option in ipairs(options) do
+				local optBtn = Instance.new("TextButton")
+				optBtn.Size = UDim2.new(1, 0, 0, 28)
+				optBtn.BackgroundColor3 = Library.CurrentTheme.SurfaceOverlay
+				optBtn.BackgroundTransparency = 0.5
+				optBtn.Text = "  " .. tostring(option)
+				optBtn.TextColor3 = Library.CurrentTheme.TextSecondary
+				optBtn.Font = Enum.Font.Gotham
+				optBtn.TextSize = 11
+				optBtn.TextXAlignment = Enum.TextXAlignment.Left
+				optBtn.Parent = listHolder
+
+				ApplyCorner(optBtn, 6)
+
+				optBtn.MouseButton1Click:Connect(function()
+					selected = option
+					label.Text = text .. ": " .. tostring(selected)
+					isOpen = false
+					TweenService:Create(dropFrame, TweenInfo.new(0.2), {Size = UDim2.new(1, 0, 0, 44)}):Play()
+					if callback then callback(selected) end
+				end)
+			end
+
+			headerBtn.MouseButton1Click:Connect(function()
+				isOpen = not isOpen
+				local targetHeight = isOpen and (48 + (#options * 32) + 8) or 44
+				TweenService:Create(dropFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad), {Size = UDim2.new(1, 0, 0, targetHeight)}):Play()
+			end)
+		end
+
+		-- ==============================================================================
+		--  11. 高级控件库：快捷键绑定组件 (Keybind Component) - [已修复连击溢出 Bug]
+		-- ==============================================================================
+		function TabObj:AddKeybind(text, defaultKey, callback)
+			local boundKey = defaultKey or Enum.KeyCode.F
+			local listening = false
+			local activeConnection = nil
+
+			local kbFrame = Instance.new("Frame")
+			kbFrame.Size = UDim2.new(1, 0, 0, 40)
+			kbFrame.BackgroundColor3 = Library.CurrentTheme.SurfaceRaised
+			kbFrame.BorderSizePixel = 0
+			kbFrame.Parent = tabContainer
+
+			ApplyCorner(kbFrame, 8)
+			ApplyStroke(kbFrame, Library.CurrentTheme.BorderDefault, 0.4)
+
+			local label = Instance.new("TextLabel")
+			label.Size = UDim2.new(1, -100, 1, 0)
+			label.Position = UDim2.new(0, 14, 0, 0)
+			label.BackgroundTransparency = 1
+			label.Text = text
+			label.TextColor3 = Library.CurrentTheme.TextPrimary
+			label.Font = Enum.Font.GothamMedium
+			label.TextSize = 12
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.Parent = kbFrame
+
+			local bindBtn = Instance.new("TextButton")
+			bindBtn.Size = UDim2.new(0, 80, 0, 26)
+			bindBtn.Position = UDim2.new(1, -90, 0.5, -13)
+			bindBtn.BackgroundColor3 = Library.CurrentTheme.SurfaceOverlay
+			bindBtn.Text = boundKey.Name
+			bindBtn.TextColor3 = Library.CurrentTheme.Accent
+			bindBtn.Font = Enum.Font.Code
+			bindBtn.TextSize = 11
+			bindBtn.Parent = kbFrame
+
+			ApplyCorner(bindBtn, 6)
+
+			bindBtn.MouseButton1Click:Connect(function()
+				if listening then return end
+				listening = true
+				bindBtn.Text = "..."
+				
+				-- 清理上一次可能残留的监听器
+				if activeConnection then
+					activeConnection:Disconnect()
+					activeConnection = nil
+				end
+				
+				activeConnection = UserInputService.InputBegan:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.Keyboard then
+						boundKey = input.KeyCode
+						bindBtn.Text = boundKey.Name
+						listening = false
+						if activeConnection then
+							activeConnection:Disconnect()
+							activeConnection = nil
+						end
+						if callback then callback(boundKey) end
+					end
+				end)
+			end)
+		end
+
+		return TabObj
+	end
+
+	return WindowObj
+end
+
+-- ======================================================================================
+--  12. 测试调用与全功能组件挂载展示 (Test & Verification Suite)
+-- ======================================================================================
+local Window = Library:CreateWindow({
+	Title = "OMNI-MATRIX // ARCHITECTURE CORE V11.1",
+	Size = UDim2.new(0, 740, 0, 500)
+})
+
+local MainTab = Window:AddTab("Core Controls", "⚡")
+local ConfigTab = Window:AddTab("Engine Config", "⚙️")
+
+MainTab:AddSection("System Operations")
+MainTab:AddButton("Execute Full System Scan", "Performs comprehensive diagnostic of workspace threads.", function()
+	Library:Notify("Diagnostic Complete", "All systems operational and secure.", "Success", 3)
+end)
+
+MainTab:AddToggle("Enable Cloud Synchronization", "cloud_sync", true, function(state)
+	print("Cloud sync state changed to:", state)
+end)
+
+MainTab:AddSlider("CPU Allocation Limit", 2, 32, 8, function(val)
+	print("Allocated threads:", val)
+end)
+
+ConfigTab:AddSection("Environment Parameters")
+ConfigTab:AddDropdown("Rendering Pipeline", {"Vulkan Metal", "DirectX 12", "OpenGL ES 3.1"}, "DirectX 12", function(choice)
+	Library:Notify("Pipeline Updated", "Switched renderer to " .. choice, "Info", 2)
+end)
+
+ConfigTab:AddKeybind("Emergency Terminal Hotkey", Enum.KeyCode.Insert, function(key)
+	print("Hotkey rebound to:", key.Name)
+end)
+
+return Library
