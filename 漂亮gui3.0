@@ -1,0 +1,831 @@
+-- ============================================================
+--  🔥 超豪华 Roblox 商店 GUI  (修复版 · 分段)
+-- ============================================================
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+
+-- 数据层
+local ShopItems = {
+	{id = 1, name = "暗影军刀", price = 150, type = "武器", rarity = "传说", 
+	 icon = "rbxassetid://1234567890", color = Color3.fromRGB(255, 200, 50), 
+	 hot = true, discount = 0.2, stock = 10},
+	{id = 2, name = "霓虹之翼", price = 300, type = "皮肤", rarity = "史诗", 
+	 icon = "rbxassetid://1234567891", color = Color3.fromRGB(180, 50, 255), 
+	 hot = false, discount = 0, stock = 5},
+	{id = 3, name = "双倍经验卡", price = 80, type = "通行证", rarity = "稀有", 
+	 icon = "rbxassetid://1234567892", color = Color3.fromRGB(0, 200, 255), 
+	 hot = false, discount = 0.1, stock = 99},
+	{id = 4, name = "巨龙之力", price = 500, type = "武器", rarity = "传说", 
+	 icon = "rbxassetid://1234567893", color = Color3.fromRGB(255, 100, 0), 
+	 hot = true, discount = 0.3, stock = 3},
+	{id = 5, name = "基础护盾", price = 50, type = "皮肤", rarity = "普通", 
+	 icon = "rbxassetid://1234567894", color = Color3.fromRGB(150, 150, 150), 
+	 hot = false, discount = 0, stock = 20},
+	{id = 6, name = "瞬移芯片", price = 220, type = "通行证", rarity = "稀有", 
+	 icon = "rbxassetid://1234567895", color = Color3.fromRGB(0, 255, 180), 
+	 hot = false, discount = 0.15, stock = 7},
+	{id = 7, name = "光子大剑", price = 750, type = "武器", rarity = "传说", 
+	 icon = "rbxassetid://1234567896", color = Color3.fromRGB(255, 80, 200), 
+	 hot = true, discount = 0.25, stock = 2},
+}
+
+local RarityConfig = {
+	普通 = {Border = Color3.fromRGB(180,180,180), Glow = Color3.fromRGB(200,200,200), Label = "普通", Color = Color3.fromRGB(200,200,200)},
+	稀有 = {Border = Color3.fromRGB(0,180,255), Glow = Color3.fromRGB(0,150,255), Label = "稀有", Color = Color3.fromRGB(0,180,255)},
+	史诗 = {Border = Color3.fromRGB(200,80,255), Glow = Color3.fromRGB(180,50,255), Label = "史诗", Color = Color3.fromRGB(200,80,255)},
+	传说 = {Border = Color3.fromRGB(255,180,0), Glow = Color3.fromRGB(255,120,0), Label = "传说", Color = Color3.fromRGB(255,180,0)},
+}
+
+local Gems = 1000
+local function getGems() 
+	if player.leaderstats and player.leaderstats.Gems then return player.leaderstats.Gems.Value end
+	return Gems 
+end
+local function setGems(val) 
+	if player.leaderstats and player.leaderstats.Gems then player.leaderstats.Gems.Value = val else Gems = val end 
+end
+
+local StockCache = {}
+for _, item in ipairs(ShopItems) do
+	StockCache[item.id] = item.stock
+end
+
+-- GUI 主容器
+local gui = Instance.new("ScreenGui")
+gui.Name = "StoreGUI_Ultra"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local overlay = Instance.new("Frame")
+overlay.Size = UDim2.new(1,0,1,0)
+overlay.BackgroundColor3 = Color3.fromRGB(2,5,12)
+overlay.BackgroundTransparency = 0.55
+overlay.Parent = gui
+
+-- 粒子系统
+local particleContainer = Instance.new("Frame")
+particleContainer.Size = UDim2.new(1,0,1,0)
+particleContainer.BackgroundTransparency = 1
+particleContainer.Parent = overlay
+
+local particles = {}
+for i = 1, 60 do
+	local p = Instance.new("Frame")
+	p.Size = UDim2.new(0, math.random(2,5), 0, math.random(2,5))
+	p.Position = UDim2.new(math.random(), 0, math.random(), 0)
+	p.BackgroundColor3 = Color3.fromRGB(180, 220, 255)
+	p.BackgroundTransparency = 0.3 + math.random()*0.6
+	local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1,0); c.Parent = p
+	p.Parent = particleContainer
+	table.insert(particles, {
+		obj = p,
+		vx = (math.random()-0.5)*0.008,
+		vy = (math.random()-0.5)*0.008,
+		baseAlpha = p.BackgroundTransparency
+	})
+end
+
+local bigParticles = {}
+for i = 1, 30 do
+	local p = Instance.new("Frame")
+	p.Size = UDim2.new(0, 6, 0, 6)
+	p.Position = UDim2.new(math.random(), 0, math.random(), 0)
+	p.BackgroundColor3 = Color3.fromRGB(100, 200, 255)
+	p.BackgroundTransparency = 0.7
+	local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1,0); c.Parent = p
+	p.Parent = particleContainer
+	table.insert(bigParticles, {
+		obj = p,
+		vx = (math.random()-0.5)*0.005,
+		vy = (math.random()-0.5)*0.005,
+	})
+end
+
+RunService.Heartbeat:Connect(function(dt)
+	for _, p in ipairs(particles) do
+		local pos = p.obj.Position
+		local newX = pos.X.Scale + p.vx * dt * 2
+		local newY = pos.Y.Scale + p.vy * dt * 2
+		if newX > 1 then newX = 0 elseif newX < 0 then newX = 1 end
+		if newY > 1 then newY = 0 elseif newY < 0 then newY = 1 end
+		p.obj.Position = UDim2.new(newX, 0, newY, 0)
+	end
+	for _, p in ipairs(bigParticles) do
+		local pos = p.obj.Position
+		local newX = pos.X.Scale + p.vx * dt * 1.5
+		local newY = pos.Y.Scale + p.vy * dt * 1.5
+		if newX > 1 then newX = 0 elseif newX < 0 then newX = 1 end
+		if newY > 1 then newY = 0 elseif newY < 0 then newY = 1 end
+		p.obj.Position = UDim2.new(newX, 0, newY, 0)
+	end
+end)
+
+for i=1, 12 do
+	local line = Instance.new("Frame")
+	line.Size = UDim2.new(0, 80, 0, 1)
+	line.Position = UDim2.new(math.random(), 0, math.random(), 0)
+	line.Rotation = math.random(-45,45)
+	line.BackgroundColor3 = Color3.fromRGB(0,229,255)
+	line.BackgroundTransparency = 0.85
+	line.Parent = particleContainer
+end
+
+-- 主面板
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 960, 0, 700)
+mainFrame.Position = UDim2.new(0.5, -480, 0.5, -350)
+mainFrame.BackgroundColor3 = Color3.fromRGB(8,14,28)
+mainFrame.BackgroundTransparency = 0.2
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = overlay
+
+local border1 = Instance.new("UIStroke")
+border1.Thickness = 1.5; border1.Color = Color3.fromRGB(255,255,255); border1.Transparency = 0.25; border1.Parent = mainFrame
+local border2 = Instance.new("UIStroke")
+border2.Thickness = 1; border2.Color = Color3.fromRGB(0,229,255); border2.Transparency = 0.5; border2.Parent = mainFrame
+local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0,24); corner.Parent = mainFrame
+
+local topGlow = Instance.new("Frame")
+topGlow.Size = UDim2.new(1,0,0,3)
+topGlow.BackgroundColor3 = Color3.fromRGB(0,229,255)
+topGlow.BackgroundTransparency = 0.4
+local grad = Instance.new("UIGradient")
+grad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(0,229,255)), ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255,107,53)), ColorSequenceKeypoint.new(1, Color3.fromRGB(0,229,255))})
+grad.Parent = topGlow
+topGlow.Parent = mainFrame
+-- 顶部导航栏
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1,0,0,80)
+topBar.BackgroundTransparency = 1
+topBar.Parent = mainFrame
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(0,280,1,0)
+title.Position = UDim2.new(0,20,0,0)
+title.BackgroundTransparency = 1
+title.Text = "✦ 星际军械库 ✦"
+title.TextColor3 = Color3.fromRGB(235,240,255)
+title.TextSize = 30
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Font = Enum.Font.GothamBold
+title.Parent = topBar
+local shadow = Instance.new("UIStroke"); shadow.Thickness = 8; shadow.Color = Color3.fromRGB(0,229,255); shadow.Transparency = 0.85; shadow.ApplyStrokeMode = Enum.ApplyStrokeMode.Text; shadow.Parent = title
+
+local searchBox = Instance.new("TextBox")
+searchBox.Size = UDim2.new(0, 180, 0, 36)
+searchBox.Position = UDim2.new(0.5, -90, 0.5, -18)
+searchBox.BackgroundColor3 = Color3.fromRGB(255,255,255)
+searchBox.BackgroundTransparency = 0.1
+searchBox.BorderSizePixel = 0
+searchBox.PlaceholderText = "🔍 搜索装备..."
+searchBox.PlaceholderColor3 = Color3.fromRGB(160,180,200)
+searchBox.TextColor3 = Color3.fromRGB(220,230,255)
+searchBox.TextSize = 16
+searchBox.Font = Enum.Font.GothamMedium
+searchBox.ClipsDescendants = true
+local searchCorner = Instance.new("UICorner"); searchCorner.CornerRadius = UDim.new(0,20); searchCorner.Parent = searchBox
+local searchStroke = Instance.new("UIStroke"); searchStroke.Thickness = 1; searchStroke.Color = Color3.fromRGB(0,229,255); searchStroke.Transparency = 0.6; searchStroke.Parent = searchBox
+searchBox.Parent = topBar
+searchBox.Focused:Connect(function()
+	TweenService:Create(searchBox, TweenInfo.new(0.2), {BackgroundTransparency = 0.05, Size = UDim2.new(0,200,0,38)}):Play()
+end)
+searchBox.FocusLost:Connect(function()
+	TweenService:Create(searchBox, TweenInfo.new(0.2), {BackgroundTransparency = 0.1, Size = UDim2.new(0,180,0,36)}):Play()
+end)
+
+local currency = Instance.new("TextLabel")
+currency.Name = "Currency_Bar"
+currency.Size = UDim2.new(0, 200, 1, 0)
+currency.Position = UDim2.new(1, -230, 0, 0)
+currency.BackgroundTransparency = 1
+currency.Text = "💎 " .. tostring(getGems())
+currency.TextColor3 = Color3.fromRGB(255,215,0)
+currency.TextSize = 24
+currency.Font = Enum.Font.GothamBold
+currency.TextXAlignment = Enum.TextXAlignment.Right
+currency.Parent = topBar
+
+local function updateCurrencyDisplay(newVal, animated)
+	local currentText = currency.Text
+	local oldVal = tonumber(string.match(currentText, "%d+")) or 0
+	if not oldVal or oldVal == 0 then oldVal = newVal end
+	
+	if animated then
+		local steps = 20
+		for i = 1, steps do
+			local progress = i / steps
+			local current = oldVal + (newVal - oldVal) * progress
+			currency.Text = "💎 " .. tostring(math.floor(current))
+			task.wait(0.02)
+		end
+	end
+	currency.Text = "💎 " .. tostring(newVal)
+	TweenService:Create(currency, TweenInfo.new(0.15, Enum.EasingStyle.Back), {TextSize = 28}):Play()
+	task.wait(0.15)
+	TweenService:Create(currency, TweenInfo.new(0.15, Enum.EasingStyle.Back), {TextSize = 24}):Play()
+end
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0,44,0,44)
+closeBtn.Position = UDim2.new(1, -56, 0, 18)
+closeBtn.BackgroundTransparency = 1
+closeBtn.Text = "✕"
+closeBtn.TextColor3 = Color3.fromRGB(200,200,200)
+closeBtn.TextSize = 30
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.Parent = topBar
+closeBtn.MouseButton1Click:Connect(function()
+	TweenService:Create(mainFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {Size = UDim2.new(0, 880, 0, 640), Position = UDim2.new(0.5, -440, 0.5, -320)}):Play()
+	task.wait(0.25)
+	gui:Destroy()
+end)
+closeBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement then
+		TweenService:Create(closeBtn, TweenInfo.new(0.3), {Rotation = 90}):Play()
+	end
+end)
+closeBtn.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement then
+		TweenService:Create(closeBtn, TweenInfo.new(0.3), {Rotation = 0}):Play()
+	end
+end)
+
+-- Banner 轮播
+local bannerContainer = Instance.new("Frame")
+bannerContainer.Size = UDim2.new(1, -40, 0, 140)
+bannerContainer.Position = UDim2.new(0, 20, 0, 85)
+bannerContainer.BackgroundColor3 = Color3.fromRGB(20,30,50)
+bannerContainer.BackgroundTransparency = 0.4
+bannerContainer.ClipsDescendants = true
+local bannerCorner = Instance.new("UICorner"); bannerCorner.CornerRadius = UDim.new(0,12); bannerCorner.Parent = bannerContainer
+bannerContainer.Parent = mainFrame
+
+local bannerData = {
+	{title = "🔥 限时特惠", desc = "暗影军刀 8折", color = Color3.fromRGB(255,80,50)},
+	{title = "⚡ 传说降临", desc = "巨龙之力 7折", color = Color3.fromRGB(255,180,0)},
+	{title = "💎 新货上架", desc = "光子大剑 限量", color = Color3.fromRGB(200,80,255)},
+}
+for i, data in ipairs(bannerData) do
+	local page = Instance.new("Frame")
+	page.Size = UDim2.new(1,0,1,0)
+	page.Position = UDim2.new((i-1), 0, 0, 0)
+	page.BackgroundColor3 = data.color
+	page.BackgroundTransparency = 0.15
+	page.BorderSizePixel = 0
+	local pCorner = Instance.new("UICorner"); pCorner.CornerRadius = UDim.new(0,12); pCorner.Parent = page
+	page.Parent = bannerContainer
+	
+	local titleL = Instance.new("TextLabel")
+	titleL.Size = UDim2.new(0, 300, 0, 40)
+	titleL.Position = UDim2.new(0, 30, 0, 20)
+	titleL.BackgroundTransparency = 1
+	titleL.Text = data.title
+	titleL.TextColor3 = Color3.fromRGB(255,255,255)
+	titleL.TextSize = 28
+	titleL.Font = Enum.Font.GothamBold
+	titleL.TextXAlignment = Enum.TextXAlignment.Left
+	titleL.Parent = page
+	
+	local descL = Instance.new("TextLabel")
+	descL.Size = UDim2.new(0, 300, 0, 30)
+	descL.Position = UDim2.new(0, 30, 0, 70)
+	descL.BackgroundTransparency = 1
+	descL.Text = data.desc
+	descL.TextColor3 = Color3.fromRGB(230,240,255)
+	descL.TextSize = 20
+	descL.Font = Enum.Font.GothamMedium
+	descL.TextXAlignment = Enum.TextXAlignment.Left
+	descL.Parent = page
+end
+
+local indicatorContainer = Instance.new("Frame")
+indicatorContainer.Size = UDim2.new(0, 80, 0, 20)
+indicatorContainer.Position = UDim2.new(1, -100, 1, -30)
+indicatorContainer.BackgroundTransparency = 1
+indicatorContainer.Parent = bannerContainer
+
+local indicators = {}
+for i=1, #bannerData do
+	local dot = Instance.new("Frame")
+	dot.Size = UDim2.new(0, 12, 0, 12)
+	dot.Position = UDim2.new(0, (i-1)*22, 0, 4)
+	dot.BackgroundColor3 = Color3.fromRGB(255,255,255)
+	dot.BackgroundTransparency = 0.5
+	local dCorner = Instance.new("UICorner"); dCorner.CornerRadius = UDim.new(1,0); dCorner.Parent = dot
+	dot.Parent = indicatorContainer
+	table.insert(indicators, dot)
+end
+indicators[1].BackgroundTransparency = 0.1
+
+local currentBanner = 1
+local function switchBanner(index)
+	if bannerContainer.AbsoluteSize.X == 0 then
+		task.wait()
+		if bannerContainer.AbsoluteSize.X == 0 then return end
+	end
+	if index > #bannerData then index = 1 elseif index < 1 then index = #bannerData end
+	
+	local offsetX = 20 - (index - 1) * bannerContainer.AbsoluteSize.X
+	TweenService:Create(bannerContainer, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Position = UDim2.new(0, offsetX, 0, 85)
+	}):Play()
+	for i, dot in ipairs(indicators) do
+		dot.BackgroundTransparency = (i == index) and 0.1 or 0.5
+	end
+	currentBanner = index
+end
+
+task.spawn(function()
+	while gui.Parent do
+		task.wait(4)
+		switchBanner(currentBanner + 1)
+	end
+end)
+-- 分类标签
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1,0,0,50)
+tabBar.Position = UDim2.new(0,0,0,230)
+tabBar.BackgroundTransparency = 1
+tabBar.Parent = mainFrame
+
+local tabs = {"全部","武器","皮肤","通行证","收藏"}
+local tabBtns = {}
+local underline = Instance.new("Frame")
+underline.Size = UDim2.new(0,80,0,3)
+underline.Position = UDim2.new(0,25,0,40)
+underline.BackgroundColor3 = Color3.fromRGB(0,229,255)
+underline.BorderSizePixel = 0
+local uc = Instance.new("UICorner"); uc.CornerRadius = UDim.new(1,0); uc.Parent = underline
+underline.Parent = tabBar
+
+for i, name in ipairs(tabs) do
+	local btn = Instance.new("TextButton")
+	btn.Name = "Tab_" .. name
+	btn.Size = UDim2.new(0, 100, 1, -8)
+	btn.Position = UDim2.new(0, 15 + (i-1)*110, 0, 4)
+	btn.BackgroundTransparency = 1
+	btn.Text = name
+	btn.TextColor3 = (i==1) and Color3.fromRGB(0,229,255) or Color3.fromRGB(160,175,200)
+	btn.TextSize = 18
+	btn.Font = Enum.Font.GothamMedium
+	btn.Parent = tabBar
+	table.insert(tabBtns, btn)
+	
+	btn.MouseButton1Click:Connect(function()
+		for _, b in ipairs(tabBtns) do b.TextColor3 = Color3.fromRGB(160,175,200) end
+		btn.TextColor3 = Color3.fromRGB(0,229,255)
+		local targetX = 15 + (i-1)*110 + 10
+		TweenService:Create(underline, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.new(0, targetX, 0, 40)
+		}):Play()
+	end)
+end
+
+-- 滚动容器
+local container = Instance.new("ScrollingFrame")
+container.Name = "ItemsContainer"
+container.Size = UDim2.new(1, -30, 1, -320)
+container.Position = UDim2.new(0, 15, 0, 285)
+container.BackgroundTransparency = 1
+container.BorderSizePixel = 0
+container.CanvasSize = UDim2.new(0,0,0,0)
+container.ScrollBarThickness = 6
+container.ScrollBarImageColor3 = Color3.fromRGB(0,229,255)
+container.ScrollBarImageTransparency = 0.5
+container.Parent = mainFrame
+
+local grid = Instance.new("UIGridLayout")
+grid.CellSize = UDim2.new(0, 210, 0, 280)
+grid.CellPadding = UDim2.new(0, 20, 0, 24)
+grid.FillDirection = Enum.FillDirection.Horizontal
+grid.HorizontalAlignment = Enum.HorizontalAlignment.Left
+grid.VerticalAlignment = Enum.VerticalAlignment.Top
+grid.Parent = container
+
+-- 商品卡片
+local function createItemCard(data, index)
+	local rarity = RarityConfig[data.rarity] or RarityConfig.普通
+	local currentStock = StockCache[data.id] or data.stock
+	
+	local card = Instance.new("Frame")
+	card.Name = "ItemCard_" .. data.id
+	card.Size = UDim2.new(0, 210, 0, 280)
+	card.BackgroundColor3 = Color3.fromRGB(18,28,45)
+	card.BackgroundTransparency = 0.45
+	card.BorderSizePixel = 0
+	card.ClipsDescendants = true
+	card.Parent = container
+	
+	local cardCorner = Instance.new("UICorner"); cardCorner.CornerRadius = UDim.new(0,16); cardCorner.Parent = card
+	
+	local glowBorder = Instance.new("Frame")
+	glowBorder.Size = UDim2.new(1,6,1,6)
+	glowBorder.Position = UDim2.new(0,-3,0,-3)
+	glowBorder.BackgroundTransparency = 1
+	glowBorder.BorderSizePixel = 2
+	glowBorder.BorderColor3 = rarity.Border
+	local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0,18); bc.Parent = glowBorder
+	glowBorder.Parent = card
+	
+	local hoverGlow = Instance.new("UIStroke")
+	hoverGlow.Thickness = 2.5
+	hoverGlow.Color = rarity.Glow
+	hoverGlow.Transparency = 1
+	hoverGlow.Parent = card
+	
+	local tag = Instance.new("Frame")
+	tag.Size = UDim2.new(0, 65, 0, 24)
+	tag.Position = UDim2.new(0, 12, 0, 12)
+	tag.BackgroundColor3 = rarity.Border
+	tag.BackgroundTransparency = 0.2
+	local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0,6); tc.Parent = tag
+	local ts = Instance.new("UIStroke"); ts.Thickness = 1; ts.Color = rarity.Border; ts.Transparency = 0.4; ts.Parent = tag
+	tag.Parent = card
+	local tLabel = Instance.new("TextLabel")
+	tLabel.Size = UDim2.new(1,0,1,0)
+	tLabel.BackgroundTransparency = 1
+	tLabel.Text = rarity.Label
+	tLabel.TextColor3 = Color3.fromRGB(255,255,255)
+	tLabel.TextSize = 14
+	tLabel.Font = Enum.Font.GothamBold
+	tLabel.Parent = tag
+	
+	if data.discount and data.discount > 0 then
+		local discTag = Instance.new("Frame")
+		discTag.Size = UDim2.new(0, 50, 0, 24)
+		discTag.Position = UDim2.new(1, -62, 0, 12)
+		discTag.BackgroundColor3 = Color3.fromRGB(255,50,50)
+		discTag.BackgroundTransparency = 0.3
+		local dc = Instance.new("UICorner"); dc.CornerRadius = UDim.new(0,6); dc.Parent = discTag
+		local ds = Instance.new("UIStroke"); ds.Thickness = 1; ds.Color = Color3.fromRGB(255,50,50); ds.Transparency = 0.4; ds.Parent = discTag
+		discTag.Parent = card
+		local dLabel = Instance.new("TextLabel")
+		dLabel.Size = UDim2.new(1,0,1,0)
+		dLabel.BackgroundTransparency = 1
+		dLabel.Text = "-" .. math.floor(data.discount*100) .. "%"
+		dLabel.TextColor3 = Color3.fromRGB(255,255,255)
+		dLabel.TextSize = 14
+		dLabel.Font = Enum.Font.GothamBold
+		dLabel.Parent = discTag
+	end
+	
+	local stockTag = Instance.new("TextLabel")
+	stockTag.Size = UDim2.new(0, 60, 0, 20)
+	stockTag.Position = UDim2.new(0, 12, 0, 40)
+	stockTag.BackgroundTransparency = 1
+	stockTag.Text = "📦 " .. currentStock
+	stockTag.TextColor3 = Color3.fromRGB(200,220,255)
+	stockTag.TextSize = 12
+	stockTag.Font = Enum.Font.GothamMedium
+	stockTag.TextXAlignment = Enum.TextXAlignment.Left
+	stockTag.Parent = card
+	
+	local iconBg = Instance.new("Frame")
+	iconBg.Size = UDim2.new(0, 130, 0, 130)
+	iconBg.Position = UDim2.new(0.5, -65, 0, 55)
+	iconBg.BackgroundColor3 = data.color
+	iconBg.BackgroundTransparency = 0.3
+	iconBg.BorderSizePixel = 0
+	local ic = Instance.new("UICorner"); ic.CornerRadius = UDim.new(0,12); ic.Parent = iconBg
+	local ig = Instance.new("UIGradient")
+	ig.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, data.color), ColorSequenceKeypoint.new(1, Color3.fromRGB(255,255,255))})
+	ig.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0,0.3), NumberSequenceKeypoint.new(1,0.7)})
+	ig.Parent = iconBg
+	iconBg.Parent = card
+	
+	local icon = Instance.new("ImageLabel")
+	icon.Size = UDim2.new(1, -20, 1, -20)
+	icon.Position = UDim2.new(0, 10, 0, 10)
+	icon.BackgroundTransparency = 1
+	icon.Image = data.icon
+	icon.Parent = iconBg
+	
+	local nameLabel = Instance.new("TextLabel")
+	nameLabel.Size = UDim2.new(1, -10, 0, 30)
+	nameLabel.Position = UDim2.new(0, 5, 0, 195)
+	nameLabel.BackgroundTransparency = 1
+	nameLabel.Text = data.name
+	nameLabel.TextColor3 = Color3.fromRGB(220,230,255)
+	nameLabel.TextSize = 18
+	nameLabel.Font = Enum.Font.GothamBold
+	nameLabel.TextXAlignment = Enum.TextXAlignment.Center
+	nameLabel.Parent = card
+	
+	local priceFrame = Instance.new("Frame")
+	priceFrame.Size = UDim2.new(1, -10, 0, 30)
+	priceFrame.Position = UDim2.new(0, 5, 0, 225)
+	priceFrame.BackgroundTransparency = 1
+	priceFrame.Parent = card
+	
+	local finalPrice = data.price * (1 - (data.discount or 0))
+	local priceLabel = Instance.new("TextLabel")
+	priceLabel.Size = UDim2.new(0, 100, 1, 0)
+	priceLabel.Position = UDim2.new(0.5, -50, 0, 0)
+	priceLabel.BackgroundTransparency = 1
+	priceLabel.Text = "💎 " .. math.floor(finalPrice)
+	priceLabel.TextColor3 = Color3.fromRGB(255,215,0)
+	priceLabel.TextSize = 18
+	priceLabel.Font = Enum.Font.GothamBold
+	priceLabel.TextXAlignment = Enum.TextXAlignment.Center
+	priceLabel.Parent = priceFrame
+	
+	if data.discount and data.discount > 0 then
+		local oldPrice = Instance.new("TextLabel")
+		oldPrice.Size = UDim2.new(0, 60, 1, 0)
+		oldPrice.Position = UDim2.new(0.5, 55, 0, 0)
+		oldPrice.BackgroundTransparency = 1
+		oldPrice.Text = "💎 " .. data.price
+		oldPrice.TextColor3 = Color3.fromRGB(150,160,180)
+		oldPrice.TextSize = 14
+		oldPrice.Font = Enum.Font.GothamMedium
+		oldPrice.TextXAlignment = Enum.TextXAlignment.Left
+		oldPrice.TextTransparency = 0.6
+		oldPrice.Parent = priceFrame
+		local strike = Instance.new("Frame")
+		strike.Size = UDim2.new(1, -4, 0, 1.5)
+		strike.Position = UDim2.new(0, 2, 0.5, -1)
+		strike.BackgroundColor3 = Color3.fromRGB(255,80,80)
+		strike.BackgroundTransparency = 0.5
+		strike.Parent = oldPrice
+	end
+	
+	local favBtn = Instance.new("TextButton")
+	favBtn.Size = UDim2.new(0, 32, 0, 32)
+	favBtn.Position = UDim2.new(1, -40, 0, 12)
+	favBtn.BackgroundTransparency = 1
+	favBtn.Text = "♡"
+	favBtn.TextColor3 = Color3.fromRGB(200,200,200)
+	favBtn.TextSize = 24
+	favBtn.Font = Enum.Font.GothamBold
+	favBtn.Parent = card
+	local isFav = false
+	favBtn.MouseButton1Click:Connect(function()
+		isFav = not isFav
+		favBtn.Text = isFav and "♥" or "♡"
+		favBtn.TextColor3 = isFav and Color3.fromRGB(255,80,80) or Color3.fromRGB(200,200,200)
+	end)
+	
+	local buyBtn = Instance.new("TextButton")
+	buyBtn.Name = "BuyBtn"
+	buyBtn.Size = UDim2.new(0, 160, 0, 42)
+	buyBtn.Position = UDim2.new(0.5, -80, 0, 232)
+	buyBtn.BackgroundColor3 = Color3.fromRGB(255,107,53)
+	buyBtn.BackgroundTransparency = 0.15
+	buyBtn.BorderSizePixel = 0
+	buyBtn.Text = (currentStock > 0) and "立即购入" or "已售罄"
+	buyBtn.TextColor3 = Color3.fromRGB(255,255,255)
+	buyBtn.TextSize = 16
+	buyBtn.Font = Enum.Font.GothamBold
+	local bc2 = Instance.new("UICorner"); bc2.CornerRadius = UDim.new(0,10); bc2.Parent = buyBtn
+	local bg2 = Instance.new("UIGradient")
+	bg2.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, Color3.fromRGB(255,107,53)), ColorSequenceKeypoint.new(1, Color3.fromRGB(255,200,50))})
+	bg2.Parent = buyBtn
+	buyBtn.Parent = card
+	if currentStock <= 0 then
+		buyBtn.BackgroundColor3 = Color3.fromRGB(100,100,100)
+		buyBtn.TextColor3 = Color3.fromRGB(180,180,180)
+	end
+	
+	local breathe = TweenService:Create(buyBtn, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), {
+		BackgroundTransparency = 0.35
+	})
+	if currentStock > 0 then breathe:Play() end
+	
+	card.Active = true
+	card.Selectable = true
+	
+	local tiltConnection = nil
+	local isHovering = false
+	
+	card.MouseEnter:Connect(function()
+		isHovering = true
+		TweenService:Create(card, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+			BackgroundTransparency = 0.15,
+			Position = UDim2.new(0, 0, 0, -8)
+		}):Play()
+		TweenService:Create(hoverGlow, TweenInfo.new(0.2), {Transparency = 0.2}):Play()
+		TweenService:Create(glowBorder, TweenInfo.new(0.2), {BackgroundTransparency = 0.7}):Play()
+		if currentStock > 0 then breathe:Pause() end
+		TweenService:Create(buyBtn, TweenInfo.new(0.15), {BackgroundTransparency = 0.05, Size = UDim2.new(0, 165, 0, 44)}):Play()
+		
+		if tiltConnection then tiltConnection:Disconnect() end
+		tiltConnection = card.MouseMoved:Connect(function(x, y)
+			if not isHovering then return end
+			local absPos = card.AbsolutePosition
+			local size = card.AbsoluteSize
+			if size.X == 0 or size.Y == 0 then return end
+			local xOffset = (x - absPos.X - size.X/2) / size.X
+			local yOffset = (y - absPos.Y - size.Y/2) / size.Y
+			local offsetX = math.clamp(xOffset * 12, -10, 10)
+			local offsetY = math.clamp(yOffset * 12, -10, 10)
+			TweenService:Create(card, TweenInfo.new(0.05, Enum.EasingStyle.Quad), {
+				Position = UDim2.new(0, offsetX, 0, offsetY - 8)
+			}):Play()
+		end)
+	end)
+	
+	card.MouseLeave:Connect(function()
+		isHovering = false
+		if tiltConnection then tiltConnection:Disconnect() tiltConnection = nil end
+		TweenService:Create(card, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {
+			BackgroundTransparency = 0.45,
+			Position = UDim2.new(0, 0, 0, 0)
+		}):Play()
+		TweenService:Create(hoverGlow, TweenInfo.new(0.2), {Transparency = 1}):Play()
+		TweenService:Create(glowBorder, TweenInfo.new(0.2), {BackgroundTransparency = 1}):Play()
+		if currentStock > 0 then breathe:Play() end
+		TweenService:Create(buyBtn, TweenInfo.new(0.15), {BackgroundTransparency = 0.15, Size = UDim2.new(0, 160, 0, 42)}):Play()
+	end)
+	
+	buyBtn.MouseButton1Click:Connect(function()
+		if currentStock <= 0 then
+			showToast("该物品已售罄", "error")
+			return
+		end
+		local current = getGems()
+		local finalPrice = math.floor(data.price * (1 - (data.discount or 0)))
+		if current >= finalPrice then
+			setGems(current - finalPrice)
+			updateCurrencyDisplay(getGems(), true)
+			currentStock = currentStock - 1
+			StockCache[data.id] = currentStock
+			stockTag.Text = "📦 " .. currentStock
+			if currentStock <= 0 then
+				buyBtn.Text = "已售罄"
+				buyBtn.BackgroundColor3 = Color3.fromRGB(100,100,100)
+				pcall(function() breathe:Cancel() end)
+			end
+			local flash = Instance.new("Frame")
+			flash.Size = UDim2.new(1,0,1,0)
+			flash.BackgroundColor3 = Color3.fromRGB(255,255,255)
+			flash.BackgroundTransparency = 0.8
+			flash.BorderSizePixel = 0
+			flash.Parent = card
+			local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(0,16); fc.Parent = flash
+			TweenService:Create(flash, TweenInfo.new(0.1), {BackgroundTransparency = 0.1}):Play()
+			task.wait(0.15)
+			TweenService:Create(flash, TweenInfo.new(0.4), {BackgroundTransparency = 1, Size = UDim2.new(1.5,0,1.5,0), Position = UDim2.new(-0.25,0,-0.25,0)}):Play()
+			task.wait(0.4)
+			flash:Destroy()
+			showToast("购买成功！", "success")
+		else
+			showToast("余额不足！", "error")
+			TweenService:Create(buyBtn, TweenInfo.new(0.05), {BackgroundColor3 = Color3.fromRGB(200,30,30)}):Play()
+			for _=1,4 do
+				TweenService:Create(buyBtn, TweenInfo.new(0.03), {Position = UDim2.new(0.5, -80 + math.random(-8,8), 0, 232)}):Play()
+				task.wait(0.04)
+			end
+			TweenService:Create(buyBtn, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(255,107,53), Position = UDim2.new(0.5, -80, 0, 232)}):Play()
+		end
+	end)
+	
+	return card
+end
+-- Toast 通知
+local toastContainer = Instance.new("Frame")
+toastContainer.Size = UDim2.new(0, 400, 0, 100)
+toastContainer.Position = UDim2.new(1, -420, 0, 20)
+toastContainer.BackgroundTransparency = 1
+toastContainer.Parent = overlay
+
+local function showToast(msg, type)
+	local toast = Instance.new("Frame")
+	toast.Size = UDim2.new(1, 0, 0, 50)
+	toast.Position = UDim2.new(0, 0, 0, 0)
+	toast.BackgroundColor3 = (type == "success") and Color3.fromRGB(50,200,80) or Color3.fromRGB(220,60,60)
+	toast.BackgroundTransparency = 0.2
+	toast.BorderSizePixel = 0
+	toast.ClipsDescendants = true
+	local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0,12); tc.Parent = toast
+	local ts = Instance.new("UIStroke"); ts.Thickness = 1; ts.Color = Color3.fromRGB(255,255,255); ts.Transparency = 0.5; ts.Parent = toast
+	toast.Parent = toastContainer
+	
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -20, 1, 0)
+	label.Position = UDim2.new(0, 10, 0, 0)
+	label.BackgroundTransparency = 1
+	label.Text = msg
+	label.TextColor3 = Color3.fromRGB(255,255,255)
+	label.TextSize = 18
+	label.Font = Enum.Font.GothamMedium
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = toast
+	
+	toast.Position = UDim2.new(0, 0, 0, -60)
+	TweenService:Create(toast, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Position = UDim2.new(0, 0, 0, 0)}):Play()
+	task.wait(2.5)
+	TweenService:Create(toast, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {Position = UDim2.new(0, 0, 0, -60)}):Play()
+	task.wait(0.3)
+	toast:Destroy()
+end
+
+-- 渲染商品
+local cards = {}
+for idx, item in ipairs(ShopItems) do
+	local card = createItemCard(item, idx)
+	table.insert(cards, card)
+end
+
+task.wait(0.05)
+local rows = math.ceil(#ShopItems / 4)
+container.CanvasSize = UDim2.new(0, 0, 0, rows * 310 + 40)
+
+for i, card in ipairs(cards) do
+	card.Position = UDim2.new(0, 0, 0, 80)
+	card.BackgroundTransparency = 1
+	local delay = (i-1) * 0.04
+	TweenService:Create(card, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out, delay), {
+		Position = UDim2.new(0, 0, 0, 0),
+		BackgroundTransparency = 0.45
+	}):Play()
+end
+
+mainFrame.Position = UDim2.new(0.5, -480, 0.5, -300)
+mainFrame.Size = UDim2.new(0, 880, 0, 640)
+TweenService:Create(mainFrame, TweenInfo.new(0.5, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+	Position = UDim2.new(0.5, -480, 0.5, -350),
+	Size = UDim2.new(0, 960, 0, 700)
+}):Play()
+
+-- 底部栏
+local bottomBar = Instance.new("Frame")
+bottomBar.Size = UDim2.new(1, 0, 0, 60)
+bottomBar.Position = UDim2.new(0, 0, 1, -60)
+bottomBar.BackgroundTransparency = 1
+bottomBar.Parent = mainFrame
+
+local function createBottomBtn(text, icon, posX)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 100, 1, -10)
+	btn.Position = UDim2.new(0, posX, 0, 5)
+	btn.BackgroundTransparency = 1
+	btn.Text = icon .. " " .. text
+	btn.TextColor3 = Color3.fromRGB(180,200,230)
+	btn.TextSize = 18
+	btn.Font = Enum.Font.GothamMedium
+	btn.Parent = bottomBar
+	btn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			TweenService:Create(btn, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(0,229,255)}):Play()
+		end
+	end)
+	btn.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			TweenService:Create(btn, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(180,200,230)}):Play()
+		end
+	end)
+	return btn
+end
+
+local favBtn = createBottomBtn("收藏", "❤️", 20)
+local cartBtn = createBottomBtn("购物车", "🛒", 130)
+local refreshBtn = createBottomBtn("刷新", "🔄", 240)
+
+refreshBtn.MouseButton1Click:Connect(function()
+	showToast("已刷新商店", "success")
+	for _, card in ipairs(cards) do
+		TweenService:Create(card, TweenInfo.new(0.2), {Size = UDim2.new(0, 190, 0, 250), BackgroundTransparency = 0.8}):Play()
+	end
+	task.wait(0.3)
+	for _, card in ipairs(cards) do
+		TweenService:Create(card, TweenInfo.new(0.3, Enum.EasingStyle.Back), {Size = UDim2.new(0, 210, 0, 280), BackgroundTransparency = 0.45}):Play()
+	end
+end)
+
+cartBtn.MouseButton1Click:Connect(function()
+	showToast("购物车功能开发中", "warning")
+end)
+
+-- 装饰
+local glowDeco = Instance.new("Frame")
+glowDeco.Size = UDim2.new(0, 300, 0, 300)
+glowDeco.Position = UDim2.new(0.5, -150, 1, -100)
+glowDeco.BackgroundColor3 = Color3.fromRGB(0,229,255)
+glowDeco.BackgroundTransparency = 0.85
+glowDeco.BorderSizePixel = 0
+local gc = Instance.new("UICorner"); gc.CornerRadius = UDim.new(1,0); gc.Parent = glowDeco
+glowDeco.Parent = mainFrame
+
+local ring = Instance.new("Frame")
+ring.Size = UDim2.new(0, 200, 0, 200)
+ring.Position = UDim2.new(0.5, -100, 0.5, -100)
+ring.BackgroundTransparency = 1
+ring.BorderSizePixel = 2
+ring.BorderColor3 = Color3.fromRGB(0,229,255)
+ring.BorderTransparency = 0.8
+local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(1,0); rc.Parent = ring
+ring.Parent = mainFrame
+task.spawn(function()
+	while gui.Parent do
+		TweenService:Create(ring, TweenInfo.new(20, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, true), {Rotation = 360}):Play()
+		task.wait(20)
+	end
+end)
+
+task.wait(0.8)
+showToast("欢迎来到星际军械库 ✦", "success")
